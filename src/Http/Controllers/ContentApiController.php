@@ -16,22 +16,26 @@ use EscolaLms\HeadlessH5P\Http\Requests\LibraryStoreRequest;
 use EscolaLms\HeadlessH5P\Http\Resources\ContentIndexResource;
 use EscolaLms\HeadlessH5P\Http\Resources\ContentResource;
 use EscolaLms\HeadlessH5P\Repositories\Contracts\H5PContentRepositoryContract;
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use EscolaLms\HeadlessH5P\Services\Contracts\HeadlessH5PServiceContract;
 use Exception;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class ContentApiController extends EscolaLmsBaseController implements ContentApiSwagger
 {
     private HeadlessH5PServiceContract $hh5pService;
     private H5PContentRepositoryContract $contentRepository;
+    private H5PFilesServiceContract $files;
 
-    public function __construct(HeadlessH5PServiceContract $hh5pService, H5PContentRepositoryContract $contentRepository)
-    {
+    public function __construct(
+        HeadlessH5PServiceContract $hh5pService,
+        H5PContentRepositoryContract $contentRepository,
+        H5PFilesServiceContract $files
+    ) {
         $this->hh5pService = $hh5pService;
         $this->contentRepository = $contentRepository;
+        $this->files = $files;
     }
 
     public function index(ContentListRequest $request): JsonResponse
@@ -127,11 +131,11 @@ class ContentApiController extends EscolaLmsBaseController implements ContentApi
         return $this->sendResponseForResource(ContentResource::make($content));
     }
 
-    public function download(AdminContentReadRequest $request, $id): StreamedResponse
+    public function download(AdminContentReadRequest $request, $id): Response
     {
         $filepath = $this->contentRepository->download($id);
 
-        return Storage::download($filepath);
+        return $this->files->downloadExport($filepath);
     }
 
     public function deleteUnused(): JsonResponse

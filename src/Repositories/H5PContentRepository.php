@@ -6,18 +6,17 @@ use EscolaLms\Core\Dtos\OrderDto;
 use EscolaLms\Core\Repositories\Criteria\Criterion;
 use EscolaLms\HeadlessH5P\Dtos\ContentFilterCriteriaDto;
 use EscolaLms\HeadlessH5P\Exceptions\H5PException;
-use EscolaLms\HeadlessH5P\Helpers\Helpers;
 use EscolaLms\HeadlessH5P\Models\H5PContent;
 use EscolaLms\HeadlessH5P\Models\H5PLibrary;
 use EscolaLms\HeadlessH5P\Models\H5PTempFile;
 use EscolaLms\HeadlessH5P\Repositories\Contracts\H5PContentRepositoryContract;
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use EscolaLms\HeadlessH5P\Services\Contracts\HeadlessH5PServiceContract;
 use EscolaLms\HeadlessH5P\Traits\QueryExtendable;
 use H5PCore;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 
@@ -26,10 +25,12 @@ class H5PContentRepository implements H5PContentRepositoryContract
     use QueryExtendable;
 
     private HeadlessH5PServiceContract $hh5pService;
+    private H5PFilesServiceContract $files;
 
-    public function __construct(HeadlessH5PServiceContract $hh5pService)
+    public function __construct(HeadlessH5PServiceContract $hh5pService, ?H5PFilesServiceContract $files = null)
     {
         $this->hh5pService = $hh5pService;
+        $this->files = $files ?? app(H5PFilesServiceContract::class);
     }
 
     public function create(string $library, string $params, string $nonce): int
@@ -106,11 +107,12 @@ class H5PContentRepository implements H5PContentRepositoryContract
             'library_id' => $libDb->id,
             'library' => $library,
             'parameters' => $params,
-            //'filtered' => isset($json->params) ? json_encode($json->params) : $content['filtered']
         ], $id);
 
+        $content = $this->hh5pService->getCore()->loadContent($id);
+        $content['filtered'] = '';
+        $this->hh5pService->getCore()->filterParameters($content);
 
-        $this->filterParameters($content, $libDb);
         $this->moveTmpFilesToContentFolders($nonce, $id);
 
         return $id;
@@ -118,15 +120,11 @@ class H5PContentRepository implements H5PContentRepositoryContract
 
     private function moveTmpFilesToContentFolders($nonce, $contentId): bool
     {
-        $storage_path = Storage::path(config('hh5p.h5p_storage_path'));
-
         $files = H5PTempFile::where(['nonce' => $nonce])->get();
 
         foreach ($files as $file) {
-            $old_path = $storage_path . $file->path;
             if (strpos($file->path, '/editor') !== false) {
-                $new_path = $storage_path . str_replace('/editor', '/content/' . $contentId, $file->path);
-                Storage::move($old_path, $new_path);
+                $this->files->moveFile($file->path, str_replace('/editor', '/content/' . $contentId, $file->path));
             }
 
             $file->delete();
@@ -185,9 +183,7 @@ class H5PContentRepository implements H5PContentRepositoryContract
         $content = H5PContent::findOrFail($id);
         $content->delete();
 
-        $storage_path = config('hh5p.h5p_content_storage_path') . $id;
-
-        Helpers::deleteFileTree($storage_path);
+        $this->files->deleteContent($id);
 
         return $id;
     }
@@ -235,7 +231,7 @@ class H5PContentRepository implements H5PContentRepositoryContract
 
         $filename = $this->hh5pService->getRepository()->getDownloadFile($id);
 
-        return 'h5p/exports/' . $filename;
+        return $this->files->getExportPath($filename);
     }
 
     public function getLibraryById(int $id): H5PLibrary

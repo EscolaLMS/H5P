@@ -200,7 +200,9 @@ class H5PFileStorageRepository extends H5PDefaultStorage implements H5PFileStora
         // Remove any old content
         H5PCore::deleteFileTree($dest);
 
-        $this->copyFiles($source, $dest);
+        Str::startsWith($source, storage_path())
+            ? $this->copyVendorFiles($source, $dest)
+            : $this->copyFiles($source, $dest);
     }
 
     public function getTmpPath()
@@ -213,7 +215,7 @@ class H5PFileStorageRepository extends H5PDefaultStorage implements H5PFileStora
     public function exportContent($id, $target)
     {
         $source = "{$this->path}/content/{$id}";
-        if (file_exists($source)) {
+        if (Storage::directoryExists($source)) {
             // Copy content folder if it exists
             $this->copyFiles($source, $target);
         }
