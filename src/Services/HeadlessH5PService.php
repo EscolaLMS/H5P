@@ -7,6 +7,7 @@ use EscolaLms\HeadlessH5P\Helpers\JSONHelper;
 use EscolaLms\HeadlessH5P\Helpers\MergeFiles;
 use EscolaLms\HeadlessH5P\Models\H5PLibrary;
 use EscolaLms\HeadlessH5P\Repositories\Contracts\H5PFrameworkInterface;
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use EscolaLms\HeadlessH5P\Services\Contracts\HeadlessH5PServiceContract;
 use Exception;
 use H5PContentValidator;
@@ -23,10 +24,8 @@ use H5PHubEndpoints;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Str;
 use JsonSerializable;
 
 class HeadlessH5PService implements HeadlessH5PServiceContract
@@ -41,6 +40,7 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
     private H5PContentValidator $contentValidator;
     private array $config;
     private H5peditor $editor;
+    private H5PFilesServiceContract $files;
 
     public function __construct(
         H5PFrameworkInterface  $repository,
@@ -51,7 +51,8 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
         H5peditorStorage       $editorStorage,
         H5PEditorAjaxInterface $editorAjaxRepository,
         H5peditor              $editor,
-        H5PContentValidator    $contentValidator
+        H5PContentValidator    $contentValidator,
+        ?H5PFilesServiceContract $files = null
     ) {
         $this->repository = $repository;
         $this->fileStorage = $fileStorage;
@@ -62,6 +63,7 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
         $this->editorAjaxRepository = $editorAjaxRepository;
         $this->editor = $editor;
         $this->contentValidator = $contentValidator;
+        $this->files = $files ?? app(H5PFilesServiceContract::class);
     }
 
     public function getEditor(): H5peditor
@@ -155,15 +157,10 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
     {
         if (!isset($this->config)) {
             $config = (array)config('hh5p');
-            $config['url'] = Storage::url($config['url']);
+            $config = array_merge($config, $this->files->getConfigUrls($config));
             $config['ajaxPath'] = route($config['ajaxPath']) . '/';
-            $config['libraryUrl'] = Storage::url($config['libraryUrl']);
-            $config['get_laravelh5p_url'] = Storage::url($config['get_laravelh5p_url']);
-            $config['get_h5peditor_url'] = Storage::url($config['get_h5peditor_url']) . '/';
-            $config['get_h5pcore_url'] = Storage::url($config['get_h5pcore_url']);
             $config['getCopyrightSemantics'] = $this->getContentValidator()->getCopyrightSemantics();
             $config['getMetadataSemantics'] = $this->getContentValidator()->getMetadataSemantics();
-            $config['filesPath'] = Storage::url('h5p/editor'); // TODO: diffrernt name
             $this->config = $config;
         }
 
@@ -176,7 +173,7 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
     public function getLibraries(string $machineName = null, string $major_version = null, string $minor_version = null, int $library_id = null)
     {
         $lang = config('hh5p.language');
-        $libraries_url = Storage::url(config('hh5p.h5p_library_url'));
+        $libraries_url = $this->files->getUrl(config('hh5p.h5p_library_url'));
 
         if ($library_id) {
             $library = H5PLibrary::findOrFail($library_id);
@@ -280,7 +277,7 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
         $settings['core']['scripts'][] = $config['get_h5peditor_url'] . '/language/' . $lang . '.js';
 
         $settings['editor'] = [
-            'filesPath' => isset($content) ? Storage::url("h5p/content/$content") : Storage::url('h5p/editor'),
+            'filesPath' => $this->files->getUrl(isset($content) ? "h5p/content/$content" : 'h5p/editor'),
             'fileIcon' => [
                 'path' => $config['fileIcon'],
                 'width' => 50,
@@ -327,8 +324,8 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
             }
         }
 
-        [$h5pEditorDir, $h5pCoreDir] = $this->getH5pEditorDir();
-        $language_script = $this->getEditorLangScript($lang, $h5pEditorDir);
+        [$h5pEditorDir, $h5pCoreDir] = $this->files->getAssetDirs();
+        $language_script = $this->getEditorLangScript($lang);
         $settings['editor']['assets']['js'][] = $config['get_h5peditor_url'] . ($language_script);
 
         $settings['core']['scripts'] = $this->mergeFileList(
@@ -458,8 +455,8 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
         }
         //$settings['core']['scripts'][] = $config['get_h5peditor_url'].'/language/' . $lang . '.js';
 
-        [$h5pEditorDir, $h5pCoreDir] = $this->getH5pEditorDir();
-        $language_script = $this->getEditorLangScript($lang, $h5pEditorDir);
+        [$h5pEditorDir, $h5pCoreDir] = $this->files->getAssetDirs();
+        $language_script = $this->getEditorLangScript($lang);
         $settings['editor']['assets']['js'][] = $config['get_h5peditor_url'] . trim($language_script, '/');
         $settings['core']['scripts'] = $this->mergeFileList(
             $settings['core']['scripts'],
@@ -844,33 +841,15 @@ class HeadlessH5PService implements HeadlessH5PServiceContract
         return $this->editorAjaxRepository->getTranslations($libs, $language);
     }
 
-    private function getEditorLangScript(string $lang, string $h5pEditorDir): string
+    private function getEditorLangScript(string $lang): string
     {
         $language_script = '/language/' . $lang . '.js';
 
         if ($lang === 'pl') {
             $resourceFile = __DIR__ . '/../../resources/lang/' . $lang . '/h5p.js';
-            !File::exists($resourceFile) ?: Storage::put(Str::after($h5pEditorDir, env('AWS_URL')) . $language_script, File::get($resourceFile));
+            !File::exists($resourceFile) ?: $this->files->saveEditorLanguage($language_script, File::get($resourceFile));
         }
 
         return $language_script;
-    }
-
-    private function getH5pEditorDir(): array
-    {
-        if (config('filesystems.default') === 's3') {
-            return [
-                env('AWS_URL') . '/h5p-editor',
-                env('AWS_URL') . '/h5p-core',
-            ];
-        }
-        $h5pEditorDir = file_exists(__DIR__ . '/../../vendor/h5p/h5p-editor')
-            ? __DIR__ . '/../../vendor/h5p/h5p-editor'
-            : __DIR__ . '/../../../../../vendor/h5p/h5p-editor';
-        $h5pCoreDir = file_exists(__DIR__ . '/../../vendor/h5p/h5p-core')
-            ? __DIR__ . '/../../vendor/h5p/h5p-core'
-            : __DIR__ . '/../../../../../vendor/h5p/h5p-core';
-
-        return [$h5pEditorDir, $h5pCoreDir];
     }
 }

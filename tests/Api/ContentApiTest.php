@@ -101,6 +101,37 @@ class ContentApiTest extends TestCase
         $response->assertJsonStructure(['data' => ['id']]);
     }
 
+    /**
+     * @dataProvider exportEnabledProvider
+     */
+    public function testContentUpdateChangesDisplayedContent(bool $exportEnabled): void
+    {
+        config(['hh5p.h5p_export' => $exportEnabled]);
+
+        $this->authenticateAsAdmin();
+        $this->actingAs($this->user, 'api');
+        $content = $this->uploadHP5Content('arithmetic-quiz.h5p');
+
+        $params = $content->params;
+        $params->intro = 'Changed intro';
+
+        $this->postJson("/api/admin/hh5p/content/{$content->getKey()}", [
+            'nonce' => $content->nonce,
+            'library' => $content->library->uberName,
+            'params' => json_encode(['params' => $params, 'metadata' => $content->metadata]),
+        ])->assertOk();
+
+        $this->assertSame('Changed intro', json_decode($content->refresh()->filtered)->intro);
+
+        $displayed = $this->getJson("/api/hh5p/content/{$content->uuid}")->assertOk();
+        $this->assertStringContainsString('Changed intro', json_encode($displayed->json("data.contents.cid-{$content->getKey()}.jsonContent")));
+    }
+
+    public function exportEnabledProvider(): array
+    {
+        return [[true], [false]];
+    }
+
     public function testContentUpdateNoNonce(): void
     {
         $this->authenticateAsAdmin();

@@ -2,10 +2,8 @@
 
 namespace EscolaLms\HeadlessH5P\Commands;
 
-use EscolaLms\HeadlessH5P\Repositories\H5PFileStorageRepository;
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Storage;
-use PHPUnit\Framework\ExpectationFailedException;
 
 class StorageH5PLinkCommand extends Command
 {
@@ -28,43 +26,17 @@ class StorageH5PLinkCommand extends Command
      *
      * @return void
      */
-    public function handle()
+    public function handle(H5PFilesServiceContract $files)
     {
-        $relative = $this->option('relative');
-        $overwrite = $this->option('overwrite');
-
-        $links = $this->links();
-
-        foreach ($links as $link => $target) {
-            if (!$overwrite) {
-                if (Storage::directoryExists($link)) {
-                    try {
-                        Storage::assertDirectoryEmpty($link);
-                    } catch (ExpectationFailedException $e) {
-                        $this->error("The [$link] link already exists.");
-                        continue;
-                    }
-                }
+        foreach ($files->getAssetLinks() as $link => $target) {
+            if (!$files->publishAsset($link, $target, $this->option('relative'), $this->option('overwrite'))) {
+                $this->error("The [$link] link already exists.");
+                continue;
             }
-
-            app(H5PFileStorageRepository::class, ['path' => env('AWS_URL')])->copyVendorFiles($target, $link);
 
             $this->info("The [$link] link has been connected to [$target].");
         }
 
         $this->info('The links have been created.');
-    }
-
-    /**
-     * Get the symbolic links that are configured for the application.
-     *
-     * @return array
-     */
-    protected function links()
-    {
-        return[
-            Storage::path('h5p-core') => base_path().'/vendor/h5p/h5p-core',
-            Storage::path('h5p-editor') => base_path().'/vendor/h5p/h5p-editor',
-        ];
     }
 }

@@ -118,19 +118,25 @@ class H5PExportService extends H5PExport
         $zip = new ZipArchive();
         $zipName = Str::afterLast($zipPath, '/') . '.zip';
         $zipName = storage_path('app/h5p/temp/' . $zipName);
+        // Files are added from the local disk, so that media are not loaded into memory
+        $localFilesPath = $zipName . '-files';
+        \Illuminate\Support\Facades\File::ensureDirectoryExists($localFilesPath);
         $zip->open($zipName, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
         // Add all the files from the tmp dir.
-        foreach ($files as $file) {
+        foreach ($files as $index => $file) {
             // Please note that the zip format has no concept of folders, we must
             // use forward slashes to separate our directories.
             if (Storage::exists($file->absolutePath)) {
-                $zip->addFromString($file->relativePath, Storage::get($file->absolutePath));
+                $localFile = $localFilesPath . '/' . $index;
+                file_put_contents($localFile, Storage::readStream($file->absolutePath));
+                $zip->addFile($localFile, $file->relativePath);
             }
         }
 
         // Close zip and remove tmp dir
         $zip->close();
+        \Illuminate\Support\Facades\File::deleteDirectory($localFilesPath);
         Storage::putFileAs('h5p/temp', new File($zipName), Str::afterLast($tmpFile, '/'));
         H5PCore::deleteFileTree($tmpPath);
         \Illuminate\Support\Facades\File::delete($zipName);

@@ -2,8 +2,7 @@
 
 namespace EscolaLms\HeadlessH5P\Commands;
 
-use EscolaLms\HeadlessH5P\Helpers\Helpers;
-use EscolaLms\HeadlessH5P\Repositories\H5PFileStorageRepository;
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
@@ -28,13 +27,16 @@ class StorageH5PCopyStorageCommand extends Command
      *
      * @return void
      */
-    public function handle()
+    public function handle(H5PFilesServiceContract $files)
     {
         $link = Storage::path('h5p');
         $target = storage_path('app/h5p');
 
-        app(H5PFileStorageRepository::class, ['path' => env('AWS_URL')])->copyVendorFiles($target, $link);
-        Helpers::deleteFileTreeLocal($target);
+        if (!$files->moveFromLocalStorage()) {
+            $this->error('The default disk is not s3, files have not been copied.');
+
+            return;
+        }
 
         $this->info("The files [$target] have been copied to [$link].");
     }

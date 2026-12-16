@@ -2,10 +2,8 @@
 
 namespace EscolaLms\HeadlessH5P\Helpers;
 
+use EscolaLms\HeadlessH5P\Services\Contracts\H5PFilesServiceContract;
 use Exception;
-use Illuminate\Http\File;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class MergeFiles
 {
@@ -13,9 +11,11 @@ class MergeFiles
     private string $hash;
     private string $patch;
     private string $fileType;
+    private H5PFilesServiceContract $files;
 
     public function __construct(?array $filesArray = null, ?string $fileType = null, ?string $patch = null)
     {
+        $this->files = app(H5PFilesServiceContract::class);
         $this->arrayFiles = $filesArray ?? [];
         $this->fileType = $fileType ?? 'txt';
         $this->patch = $patch ?? storage_path();
@@ -46,7 +46,7 @@ class MergeFiles
     {
         $hash = [];
         foreach ($this->arrayFiles as $file) {
-            $hash[] = hash('md5', Storage::get($this->getNameAfterPrefix($file)));
+            $hash[] = $this->files->getFileHash($file);
         }
 
         return md5(serialize($hash));
@@ -96,11 +96,7 @@ class MergeFiles
                 fwrite($stream, $contents . PHP_EOL);
             }
             rewind($stream);
-            if (config('filesystems.default') === 's3') {
-                Storage::put($this->getNameAfterPrefix($fileName), $stream);
-            } else {
-                file_put_contents($fileName, $stream);
-            }
+            $this->files->saveFile($fileName, $stream);
             fclose($stream);
 
             return true;
@@ -114,20 +110,12 @@ class MergeFiles
      */
     private function getContent(string $path): string
     {
-        $folderPath = $this->getNameAfterPrefix($path);
-        if (Storage::exists($folderPath)) {
-            return Storage::get($folderPath);
+        $content = $this->files->readFile($path);
+
+        if ($content === null) {
+            throw new Exception("File: '" . $path . "' do not exist");
         }
 
-        if (file_exists($path)) {
-            return file_get_contents($path);
-        }
-
-        throw new Exception("File: '" . $path . "' do not exist");
-    }
-
-    private function getNameAfterPrefix(string $fileName): string
-    {
-        return env('AWS_URL', null) ? Str::after($fileName, env('AWS_URL')) : $fileName;
+        return $content;
     }
 }
